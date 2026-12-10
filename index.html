@@ -166,6 +166,23 @@
   audio { width: 100%; filter: invert(.9) hue-rotate(180deg); border-radius: 12px; }
   #speakNote { color: var(--muted); font-size: .85rem; margin: 0; }
 
+  .keysBtn { position: absolute; top: 20px; right: 20px; z-index: 2; }
+  dialog {
+    width: min(460px, calc(100% - 32px)); padding: 26px; color: var(--text);
+    background: #151833; border: 1px solid var(--glass-border); border-radius: var(--radius);
+    box-shadow: 0 40px 80px -20px rgba(0,0,0,.8);
+  }
+  dialog::backdrop { background: rgba(5,6,15,.7); backdrop-filter: blur(4px); }
+  dialog h2 { margin: 0 0 6px; font-size: 1.3rem; }
+  dialog p { color: var(--muted); margin: 0 0 18px; font-size: .9rem; line-height: 1.5; }
+  dialog label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 14px; }
+  dialog input {
+    display: block; width: 100%; margin-top: 6px; padding: 11px 12px; font: inherit; color: var(--text);
+    background: rgba(255,255,255,.06); border: 1px solid var(--glass-border); border-radius: 10px;
+  }
+  dialog input:focus { outline: 2px solid var(--accent2); outline-offset: 1px; }
+  dialog .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
@@ -173,6 +190,28 @@
 </head>
 <body>
 <div class="orbs" aria-hidden="true"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
+
+<button type="button" class="btn ghost keysBtn" id="openKeys">⚙️ Chei API</button>
+
+<dialog id="keysDialog">
+  <form method="dialog" id="keysForm">
+    <h2>Cheile tale Google</h2>
+    <p>Se salvează doar pe acest dispozitiv (în browser) și pleacă doar spre Google. Nu ajung pe GitHub.</p>
+    <label>Cloud Vision API (obligatorie)
+      <input id="kVision" type="password" autocomplete="off" required>
+    </label>
+    <label>Cloud Translation API (dacă e alta)
+      <input id="kTranslate" type="password" autocomplete="off">
+    </label>
+    <label>Text-to-Speech API (dacă e alta)
+      <input id="kTts" type="password" autocomplete="off">
+    </label>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="clearKeys">Șterge</button>
+      <button type="submit" class="btn">Salvează</button>
+    </div>
+  </form>
+</dialog>
 
 <div class="wrap">
   <header>
@@ -233,9 +272,101 @@ const desc = $('desc'), labels = $('labels'), objects = $('objects'), empty = $(
 const speakBox = $('speakBox'), speakBtn = $('speak'), player = $('player'), speakNote = $('speakNote');
 const card = $('card');
 
-// Pagina are nevoie de server; deschisă direct ca fișier, /analyze nu există.
-if (location.protocol === 'file:') {
-  show('Pornește serverul (npm start) și deschide http://localhost:3000 în browser, nu fișierul index.html direct.', true);
+// ---- Chei: salvate doar în browserul acestui dispozitiv ----
+const keysDialog = $('keysDialog');
+const getKeys = () => JSON.parse(localStorage.getItem('visionKeys') || '{}');
+function openKeys() {
+  const k = getKeys();
+  $('kVision').value = k.vision || '';
+  $('kTranslate').value = k.translate || '';
+  $('kTts').value = k.tts || '';
+  keysDialog.showModal();
+}
+$('openKeys').onclick = openKeys;
+$('keysForm').onsubmit = () => {
+  localStorage.setItem('visionKeys', JSON.stringify({
+    vision: $('kVision').value.trim(),
+    translate: $('kTranslate').value.trim(),
+    tts: $('kTts').value.trim(),
+  }));
+};
+$('clearKeys').onclick = () => { localStorage.removeItem('visionKeys'); openKeys(); };
+if (!getKeys().vision) openKeys();
+
+// ---- Google APIs, apelate direct din browser ----
+async function google(url, key, body) {
+  if (!key) { openKeys(); throw new Error('Pune mai întâi cheile API (butonul ⚙️ Chei API).'); }
+  const res = await fetch(`${url}?key=${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error?.message || `Google a răspuns ${res.status}`);
+  return data;
+}
+
+// Traduce EN -> RO; întoarce { en: ro }. Dacă Translate nu merge, rămân în engleză.
+async function translate(words) {
+  const map = Object.fromEntries(words.map(w => [w, w]));
+  if (!words.length) return map;
+  const k = getKeys();
+  try {
+    const data = await google('https://translation.googleapis.com/language/translate/v2', k.translate || k.vision,
+      { q: words, source: 'en', target: 'ro', format: 'text' });
+    data.data.translations.forEach((t, i) => { map[words[i]] = t.translatedText; });
+  } catch (e) {
+    console.warn('Traducerea a eșuat, afișez în engleză:', e.message);
+  }
+  return map;
+}
+
+async function analyze(base64) {
+  const data = await google('https://vision.googleapis.com/v1/images:annotate', getKeys().vision, {
+    requests: [{
+      image: { content: base64 },
+      features: [
+        { type: 'LABEL_DETECTION', maxResults: 10 },
+        { type: 'OBJECT_LOCALIZATION', maxResults: 10 },
+        { type: 'WEB_DETECTION', maxResults: 5 },
+        { type: 'TEXT_DETECTION' },
+      ],
+    }],
+  });
+  const r = data.responses?.[0] || {};
+  if (r.error) throw new Error(r.error.message);
+
+  const en = [
+    r.webDetection?.bestGuessLabels?.[0]?.label,
+    ...(r.localizedObjectAnnotations || []).map(o => o.name),
+    ...(r.labelAnnotations || []).map(l => l.description),
+  ].filter(Boolean);
+  const ro = await translate([...new Set(en)]);
+
+  const labels = (r.labelAnnotations || []).map(l => ({ name: ro[l.description], score: l.score }));
+  const objects = [...new Set((r.localizedObjectAnnotations || []).map(o => ro[o.name]))];
+  const guess = ro[r.webDetection?.bestGuessLabels?.[0]?.label];
+  const text = r.textAnnotations?.[0]?.description?.trim() || ''; // textul din poză rămâne în limba lui
+
+  // Vision nu scrie fraze, așa că compunem o descriere din ce a găsit.
+  const parts = [];
+  if (guess) parts.push(`Cel mai probabil imaginea arată: „${guess}”.`);
+  if (objects.length) parts.push(`Obiecte detectate: ${objects.join(', ')}.`);
+  if (labels.length) parts.push(`Etichete: ${labels.slice(0, 6).map(l => l.name).join(', ')}.`);
+  if (text) parts.push(`Conține text: „${text.slice(0, 200)}${text.length > 200 ? '…' : ''}”.`);
+  const description = parts.join(' ') || 'Google Vision nu a recunoscut nimic în imagine.';
+
+  return { description, objects, labels };
+}
+
+async function speak(text) {
+  const k = getKeys();
+  const data = await google('https://texttospeech.googleapis.com/v1/text:synthesize', k.tts || k.vision, {
+    input: { text: text.slice(0, 4500) }, // limita Google e 5000 de bytes
+    voice: { languageCode: 'ro-RO' },
+    audioConfig: { audioEncoding: 'MP3' },
+  });
+  return data.audioContent;
 }
 
 // Înclinare 3D după mouse
@@ -276,14 +407,7 @@ speakBtn.onclick = async () => {
   speakBtn.disabled = true;
   speakNote.hidden = true;
   try {
-    const res = await fetch('/speak', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: desc.textContent }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
-    player.src = 'data:audio/mp3;base64,' + data.audio;
+    player.src = 'data:audio/mp3;base64,' + await speak(desc.textContent);
     player.hidden = false;
     await player.play();
   } catch (e) {
@@ -325,13 +449,7 @@ function send(f) {
     loading.hidden = false;
     scan.hidden = false;
     try {
-      const res = await fetch('/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: await toJpegBase64(f) }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      const data = await analyze(await toJpegBase64(f));
       show(data.description);
       speakBox.hidden = false;
 

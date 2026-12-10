@@ -2,21 +2,19 @@
 
 Încarci o poză, Google Cloud Vision spune ce vede, Google Translate traduce în română, iar Google Text-to-Speech citește descrierea cu voce.
 
-Node.js 20.12+ fără dependențe (doar `server.js` + `index.html`).
+O singură pagină (`index.html`), fără server: merge pe GitHub Pages și de pe telefon.
 
-## Pornire locală
+## Pornire
 
-1. Copiază `.env.example` în `.env` și pune cheile Google (Vision, Translation, Text-to-Speech).
-2. `npm start`
-3. Deschide http://localhost:3000
+1. În repo: **Settings → Pages → Branch: `main` / `(root)` → Save**.
+2. Deschide `https://staniislaw.github.io/CLOUDTEHNOLOGY/` (și pe telefon).
+3. Prima dată apasă **⚙️ Chei API** și pune cheile Google. Se salvează doar în browserul acelui dispozitiv, nu ajung pe GitHub.
 
-## Online (de pe telefon) cu Render
+## Siguranța cheilor (recomandat)
 
-1. https://render.com → **New → Web Service** → alege acest repo.
-2. Build command: `npm install` · Start command: `npm start`
-3. La **Environment** adaugă: `GOOGLE_API_KEY`, `TRANSLATE_API_KEY`, `TTS_API_KEY` și **`APP_PASSWORD`** (o parolă a ta).
-4. Deschide adresa `https://....onrender.com` pe telefon. Browserul cere utilizator (orice) și parola.
+În Google Cloud Console → **APIs & Services → Credentials**, pentru fiecare cheie:
 
-`APP_PASSWORD` e importantă: fără ea, oricine găsește adresa folosește cheile tale Google pe banii tăi.
+- **Application restrictions → Websites**: adaugă `https://staniislaw.github.io/*`
+- **API restrictions**: doar API-ul de care are nevoie (Vision / Translation / Text-to-Speech)
 
-Fișierul `.env` nu se urcă niciodată pe GitHub (e în `.gitignore`).
+Așa, chiar dacă cineva află cheia, nu o poate folosi din alt site.
